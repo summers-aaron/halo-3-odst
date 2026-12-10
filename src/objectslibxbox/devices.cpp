@@ -294,7 +294,7 @@ bool device_has_actual_position(long object_index, long, bool *out)
 void device_set_animation_changed(long object_index)
 {
     device_datum *device = (device_datum *)object_header_get(object_index)->datum;
-    if ((1 << device->object_type) & 0x190) {
+    if ((1 << device->object_type) & 0x4190) {
         device->device_flags |= 4;
         object_wake(object_index);
     }
@@ -318,7 +318,7 @@ void device_group_change_only_once_more_set(long group_index, bool change_only_o
         group->flags &= ~2;
 
         c_object_iterator<device_datum> iterator;
-        iterator.begin(0x190, 0);
+        iterator.begin(0x4190, 0);
         while (iterator.next()) {
             device_datum *device = iterator.get_datum();
             if (device->power_group_index == group_index)
@@ -369,7 +369,7 @@ void device_group_set_actual_value(long device_group_index, float value)
         group->actual_value = value;
 
         c_object_iterator<device_datum> iterator;
-        iterator.begin(0x190, 0);
+        iterator.begin(0x4190, 0);
         while (iterator.next()) {
             long device_index = iterator.get_index();
             device_datum *device = iterator.get_datum();
@@ -522,7 +522,7 @@ bool device_set_overlay_track(long object_index, long value)
     bool result = false;
     if (object_index != -1)
     {
-        device_datum *state = (device_datum *)object_try_and_get_and_verify_type(object_index, 400);
+        device_datum *state = (device_datum *)object_try_and_get_and_verify_type(object_index, _object_mask_device);
         if (state != 0 && (unsigned short)devices_device_get(object_index)->animation.offset != 0xffff)
         {
             unsigned char ok;
@@ -702,7 +702,7 @@ extern "C" bool device_set_position_track(long device_index, long animation_name
     bool result = false;
     if (device_index != -1)
     {
-        device_datum *device = (device_datum *)object_try_and_get_and_verify_type(device_index, 400);
+        device_datum *device = (device_datum *)object_try_and_get_and_verify_type(device_index, _object_mask_device);
         if (device)
         {
             s_object_definition *definition = (s_object_definition *)tag_get(0, device->definition);
@@ -1138,7 +1138,7 @@ bool device_group_set_desired_value(long device_index, long device_group_index, 
     }
     if (changed) {
         c_object_iterator<device_datum> iterator;
-        iterator.begin(0x190, 0);
+        iterator.begin(0x4190, 0);
         while (iterator.next()) {
             device_datum *device = iterator.get_datum();
             long object_index = iterator.get_index();

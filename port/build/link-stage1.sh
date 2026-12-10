@@ -6,8 +6,14 @@ port=$(cd "$(dirname "$0")/.." && pwd)
 out=$build/stage1
 mkdir -p "$out"
 # The SDK units the port replaces (sdk-replaced-units.txt) compile with the game but are not linked.
-find "$build/CMakeFiles/halo3_game.dir" "$build/CMakeFiles/halo3_runtime.dir" "$build/CMakeFiles/halo3_data.dir" \
-  "$build/CMakeFiles/halo3_gpu.dir" "$build/CMakeFiles/halo3_sdk.dir" -name '*.obj' -o -name '*.o' \
+{
+  if [ "$target" = android ]; then
+    cat "$build/android-objects.txt"
+  else
+    find "$build/CMakeFiles/halo3_game.dir" "$build/CMakeFiles/halo3_runtime.dir" "$build/CMakeFiles/halo3_data.dir" \
+      "$build/CMakeFiles/halo3_gpu.dir" "$build/CMakeFiles/halo3_sdk.dir" -name '*.obj' -o -name '*.o'
+  fi
+} \
   | grep -v '/CMakeFiles/[^/]*\.dir/CMakeC' \
   | awk -v game="$build/CMakeFiles/halo3_game.dir/" '
       FNR == NR { if ($0 !~ /^#/ && NF) units["/" $1] = 1; next }
@@ -32,13 +38,15 @@ fi
 
 case $target in
 windows) ;;
-linux)
+linux|android)
   # MS-mangled names carry `@`, which ELF linkers read as symbol versions: link renamed copies (elf-names.sh).
-  # On x86_64 Linux, game/SDK objects use Win64 ms_abi so their libc/libm calls are redirected to __ms_* wrappers.
+  # On x86_64 Linux and ARM64 Android, game/SDK objects use ms_abi so their libc/libm calls are redirected to __ms_* wrappers.
   # Under ThinLTO, MS-ABI bitcode runs through llvm-lto2 first (lto-ms-elf.sh), while host SysV bitcode links
   # via lld ThinLTO at the final link.
   ms_map=
-  [ "$arch" = x86_64 ] && ms_map=$port/sdk/runtime/ms_libc_linux64.map
+  if [ "$arch" = x86_64 ] || [ "$arch" = aarch64 ]; then
+    ms_map=$port/sdk/runtime/ms_libc_linux64.map
+  fi
   if [ "$has_bitcode" = 1 ]; then
     grep -E '/CMakeFiles/(halo3_game|halo3_sdk)\.dir/' "$out/objects.txt" > "$out/ms-objects.txt" || true
     grep -vE '/CMakeFiles/(halo3_game|halo3_sdk)\.dir/' "$out/objects.txt" > "$out/host-objects.txt" || true
@@ -56,7 +64,7 @@ linux)
     cat "$out/ms-elf.txt" "$out/host-objects.txt" > "$out/objects-elf.txt"
   else
     mkdir -p "$out/elf"
-    if [ "$arch" = x86_64 ]; then
+    if [ -n "$ms_map" ]; then
       sed "s|^$build/CMakeFiles/||" "$out/objects.txt" | grep -E '^(halo3_game|halo3_sdk)\.dir/' \
         | xargs -P"$jobs" -I{} "$port/build/elf-names.sh" "$build/CMakeFiles/{}" "$out/elf/{}" "$ms_map"
       sed "s|^$build/CMakeFiles/||" "$out/objects.txt" | grep -vE '^(halo3_game|halo3_sdk)\.dir/' \
@@ -66,6 +74,18 @@ linux)
         | xargs -P"$jobs" -I{} "$port/build/elf-names.sh" "$build/CMakeFiles/{}" "$out/elf/{}"
     fi
     sed "s|^$build/CMakeFiles/|$out/elf/|" "$out/objects.txt" > "$out/objects-elf.txt"
+  fi
+  if [ "$target" = android ]; then
+    printf '{ global: ANativeActivity_onCreate; Java_io_github_summers_1aaron_halo3odst_PipelinePrewarm_compile; Java_io_github_summers_1aaron_halo3odst_PipelinePrewarm_compileChunk; local: *; };\n' > "$out/hide.ver"
+    stub_compiler="$4"
+    stub_target="$5"
+    stub_sysroot="$6"
+    "$stub_compiler" --target="$stub_target" --sysroot="$stub_sysroot" -shared -static-libstdc++ -o "$build/libodst.so" \
+      @"$out/objects-elf.txt" -landroid -llog -laaudio -lz -lm -ldl \
+      -Wl,--no-undefined,--allow-multiple-definition,--no-dependent-libraries,-soname,libodst.so \
+      -Wl,-z,max-page-size=16384,--build-id=sha1,--version-script="$out/hide.ver" \
+      -Wl,-Map="$out/odst.map" > "$out/link.log" 2>&1 || { tail -40 "$out/link.log"; exit 1; }
+    echo "link-stage1: $build/libodst.so (0 fillers, 0 stubs)"
   fi
   ;;
 *)

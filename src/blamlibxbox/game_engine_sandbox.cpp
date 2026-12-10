@@ -508,7 +508,7 @@ bool game_engine_sandbox_is_object_fixed(long object_index)
 {
   object_datum *object = object_get(object_index);
   bool result = false;
-  if (((1 << object->type) & 0x1cdf) && (unsigned char)((object->physics_flags >> 7) & 1) && object->havok_component_index != -1) {
+  if (((1 << object->type) & 0x5cdf) && (unsigned char)((object->physics_flags >> 7) & 1) && object->havok_component_index != -1) {
     c_havok_component *component = havok_component_get(object->havok_component_index);
     bool all_fixed = true;
     for (long index = 0; index < component->m_rigid_bodies.getSize(); index++)

@@ -1,6 +1,6 @@
 // Desktop launch probe. Read pack and seed metadata before loading Vulkan or
 // decompressing any modules. A failed optimization is optional to the launcher.
-#if defined(_WIN32) || defined(__linux__)
+#if defined(_WIN32) || (defined(__linux__) && !defined(__ANDROID__))
 #define _GNU_SOURCE
 #include <stdbool.h>
 #include "../d3d/gpu_crt.h"

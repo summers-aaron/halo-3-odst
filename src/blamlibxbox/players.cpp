@@ -5130,10 +5130,27 @@ static __forceinline void players_update_unit_control_maintain(long unit_index)
     control.looking_vector = unit->unit.desired_looking_vector;
     unit_control(unit_index, &control);
 }
+#if defined(HALO3_64BIT)
+extern "C" int port_input_last_source_is_kbm(void);
+#endif
+
+void players_latch_pda_zoom(long player_index, bool zoom_in)
+{
+    const unsigned short slot = (unsigned short)player_index;
+    if (players_globals && slot < NUMBEROF(players_globals->action_tests)) {
+        players_globals->action_tests[slot].latched |=
+            (1u << (zoom_in ? _odst_test_look_up : _odst_test_look_down)) |
+            (1u << (zoom_in ? 19 : 20)); // k_lookstick_forward_mask / k_lookstick_backward_mask
+    }
+    if (player_control_globals) {
+        player_control_globals->input_flags |= zoom_in ? (0x400u | 0x800000u) : (0x800u | 0x1000000u);
+    }
+}
+
 // Read the player's simulation action and its own local controls before gameplay inhibition.
 // The native update only carries the OR of all players' Halo 3 test flags.
 static unsigned long players_sample_action_tests(s_player_action_test_state &tests, const player_action &action,
-    s_game_input_state &input, unsigned long keyboard)
+    s_game_input_state &input, unsigned long keyboard, bool kbm_pda)
 {
     tests.consumed_keyboard &= keyboard;
     unsigned long down = keyboard & ~tests.consumed_keyboard;
@@ -5174,6 +5191,39 @@ static unsigned long players_sample_action_tests(s_player_action_test_state &tes
     for (long i = 0; i < NUMBEROF(physical); ++i)
         if (input.buttons[physical[i].button].get_down_frames())
             sample |= 1u << physical[i].test;
+#if defined(HALO3_64BIT)
+    if (kbm_pda) {
+        // While the PDA is open, KBM uses the UI menu context where throttle/look are zeroed
+        // and WASD/arrows (D-pad) pan while PageUp/PageDown (triggers) zoom.
+        unsigned long pc_flags = 0;
+        if (input.buttons[_gamepad_button_dpad_up].get_down_frames()) {
+            sample |= 1u << _odst_test_move_forward;
+            pc_flags |= 0x4000u;
+        }
+        if (input.buttons[_gamepad_button_dpad_down].get_down_frames()) {
+            sample |= 1u << _odst_test_move_backward;
+            pc_flags |= 0x8000u;
+        }
+        if (input.buttons[_gamepad_button_dpad_left].get_down_frames()) {
+            sample |= 1u << _odst_test_move_left;
+            pc_flags |= 0x10000u;
+        }
+        if (input.buttons[_gamepad_button_dpad_right].get_down_frames()) {
+            sample |= 1u << _odst_test_move_right;
+            pc_flags |= 0x20000u;
+        }
+        if (input.buttons[_gamepad_button_left_trigger].get_down_frames()) {
+            sample |= (1u << _odst_test_look_up) | (1u << 19);
+            pc_flags |= 0x400u | 0x800000u;
+        }
+        if (input.buttons[_gamepad_button_right_trigger].get_down_frames()) {
+            sample |= (1u << _odst_test_look_down) | (1u << 20);
+            pc_flags |= 0x800u | 0x1000000u;
+        }
+        if (pc_flags && player_control_globals)
+            player_control_globals->input_flags |= pc_flags;
+    }
+#endif
 
     // Switching weapons/grenades is reported on release. A Y confirmation consumes the switch.
     const unsigned long rotate = (1u << _odst_test_rotate_weapons) | (1u << _odst_test_rotate_grenades);
@@ -5316,13 +5366,17 @@ void players_update_before_game(const simulation_update *update)
             if (game_globals->options.game_mode == 1 && !game_globals->options.game_playback &&
                 VALID_INDEX(controller, k_number_of_controllers) && input_abstraction_globals.controller_active[controller]) {
                 unsigned long keyboard = 0;
+                bool kbm_pda = false;
 #if defined(HALO3_64BIT)
                 port_input_kbm_state keys;
                 if (port_input_keyboard_actions(controller, &keys))
                     keyboard = keys.down;
+                if (controller == _controller0 && port_input_last_source_is_kbm() &&
+                    pda_screen_is_open(player_index))
+                    kbm_pda = true;
 #endif
                 reserved_action = players_sample_action_tests(players_globals->action_tests[absolute_index], *action,
-                    input_abstraction_globals.input_states[controller], keyboard) != 0;
+                    input_abstraction_globals.input_states[controller], keyboard, kbm_pda) != 0;
             }
             unit_datum *unit = ((unit_datum *)object_get(player->unit_index));
             if (TEST_BIT(unit->unit.unit_flags, 0)) {

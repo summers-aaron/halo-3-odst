@@ -1055,15 +1055,26 @@ static void find_shader_pack(const char *exe_directory, const char *data_directo
 }
 
 static port_display_mode g_display_mode;
+#ifdef __ANDROID__
+static char g_android_resolution[24] = "native";
+#endif
 
 int port_display_native_size(unsigned *width, unsigned *height)
 {
+#ifdef __ANDROID__
+    port_display_mode mode;
+    port_config_host_display_mode(&mode);
+    *width = mode.width > mode.height ? mode.width : mode.height;
+    *height = mode.width > mode.height ? mode.height : mode.width;
+#else
     *width = g_display_mode.width;
     *height = g_display_mode.height;
+#endif
     return *width && *height;
 }
 
 // Seed only the saved values. Launch overrides stay in g_config.launch and never leak into the INI.
+#ifndef __ANDROID__
 static void first_display_defaults(void)
 {
     port_display_mode mode = g_display_mode;
@@ -1084,15 +1095,17 @@ static void first_display_defaults(void)
         normalize_string(PORT_SETTING_FPS_CAP, text, g_config.value[PORT_SETTING_FPS_CAP]);
     }
 }
-
+#endif
 
 static const char *load_or_create(void)
 {
     unsigned int size = 0;
     unsigned long error = port_host_read_file(g_config.path, g_file, sizeof(g_file), &size);
     if (error == CONFIG_ERROR_FILE_NOT_FOUND || error == CONFIG_ERROR_PATH_NOT_FOUND) {
+#ifndef __ANDROID__
         if (g_config.interactive)
             first_display_defaults();
+#endif
         bindings_from_preset();
         error = write_file(g_config.value, 1);
         if (error == CONFIG_ERROR_ALREADY_EXISTS) {
@@ -1145,10 +1158,12 @@ void port_config_init(void)
         exe_directory[0] = 0;
     if (!port_config_host_current_directory(current, sizeof(current)))
         current[0] = 0;
+#ifndef __ANDROID__
     if (exe_directory[0] != 0 && portable_folder(exe_directory))
         copy_string(g_config.root, PORT_STORAGE_PATH, exe_directory);
     else if (current[0] != 0 && portable_folder(current))
         copy_string(g_config.root, PORT_STORAGE_PATH, current);
+#endif
     g_config.portable = g_config.root[0] != 0;
     if (!g_config.portable && !port_host_user_data_directory(data_directory, sizeof(data_directory)))
         data_directory[0] = 0;
@@ -1186,6 +1201,20 @@ void port_config_init(void)
             g_display_mode.height = width;
         }
     }
+#ifdef __ANDROID__
+    // Mobile defaults keep Halo 3: ODST locked at 60 FPS on phones without desktop-level overhead.
+    // Explicit halo3_odst.ini and launch settings still take precedence.
+    copy_string(g_config.value[PORT_SETTING_DRAW_DISTANCE], PORT_CONFIG_VALUE, "1");
+    copy_string(g_config.value[PORT_SETTING_ANISOTROPY], PORT_CONFIG_VALUE, "0");
+    copy_string(g_config.value[PORT_SETTING_ANTIALIASING], PORT_CONFIG_VALUE, "off");
+    copy_string(g_config.value[PORT_SETTING_SHADOW_RES], PORT_CONFIG_VALUE, "512");
+    unsigned tier_width = port_resolution_tier_width(g_display_mode.width, g_display_mode.height, 720);
+    if (!set_other_than_1("ODST_RES_SCALE") && port_resolution_supported(tier_width, 720)) {
+        number_text(tier_width, g_android_resolution);
+        copy_string(g_android_resolution + length_of(g_android_resolution), 5, "x720");
+        copy_string(g_config.value[PORT_SETTING_RESOLUTION], PORT_CONFIG_VALUE, g_android_resolution);
+    }
+#endif
     // 3. halo3_odst.ini: read, or written with the defaults when it does not exist
     const char *state = "none";
     if (g_config.active && (!prewarm_only || port_config_host_file_exists(g_config.path)))
@@ -1306,6 +1335,13 @@ const char *port_config_default(int setting)
 {
     if (!valid(setting))
         return "";
+#ifdef __ANDROID__
+    if (setting == PORT_SETTING_RESOLUTION) return g_android_resolution;
+    if (setting == PORT_SETTING_DRAW_DISTANCE) return "1";
+    if (setting == PORT_SETTING_ANISOTROPY) return "0";
+    if (setting == PORT_SETTING_ANTIALIASING) return "off";
+    if (setting == PORT_SETTING_SHADOW_RES) return "512";
+#endif
     if (binding_setting(setting)) { // the preset's
         config_lock();
         const int preset = preset_now();

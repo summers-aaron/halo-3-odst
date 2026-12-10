@@ -2,7 +2,7 @@
 // Game/SDK objects are compiled with --target=x86_64-pc-windows-msvc-elf (Win64 ms_abi, 32-bit long).
 // Their undefined libc/libm references are renamed foo -> __ms_foo at link time via llvm-objcopy so that
 // host runtime/data/gpu objects and glibc/libm continue to call native SysV libc/libm directly.
-#ifdef __x86_64__
+#if defined(__x86_64__) || defined(__aarch64__)
 
 #include "port_abi.h"
 #include "det_math.h"
@@ -90,15 +90,20 @@ PORT_MS_ABI int __ms_fseek(FILE *f, int32_t offset, int whence) { return fseek(f
 PORT_MS_ABI int32_t __ms_ftell(FILE *f) { return (int32_t)ftell(f); }
 PORT_MS_ABI int __ms_fscanf(FILE *f, const char *fmt, ...)
 {
-    // Minimal bridge for up to 4 pointer arguments if ever reached (rare/unused in retail).
     __builtin_ms_va_list ap;
     __builtin_ms_va_start(ap, fmt);
+    // The game's campaign-script scanner only makes suppressed conversions.
+    if (strcmp(fmt, "%*s\n%*s\n") == 0) {
+        __builtin_ms_va_end(ap);
+        return fscanf(f, "%*s\n%*s\n");
+    }
     void *a0 = __builtin_va_arg(ap, void *);
     void *a1 = __builtin_va_arg(ap, void *);
     void *a2 = __builtin_va_arg(ap, void *);
     void *a3 = __builtin_va_arg(ap, void *);
+    int result = fscanf(f, fmt, a0, a1, a2, a3);
     __builtin_ms_va_end(ap);
-    return fscanf(f, fmt, a0, a1, a2, a3);
+    return result;
 }
 
 // ---- ctype / wctype ----

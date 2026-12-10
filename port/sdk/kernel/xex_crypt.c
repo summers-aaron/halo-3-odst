@@ -6,6 +6,7 @@
 // Zero proprietary bytes live in this file; the 16-byte XEX2 retail key is the standard public format constant
 // already used in tools/rust/debugnames-rs.
 #include "../runtime/port_runtime.h"
+#include "../runtime/port_cpu.h"
 #include "map_swap.h"
 #include "../runtime/port_title.h"
 #if defined(__clang__) && defined(__x86_64__)
@@ -357,7 +358,7 @@ int port_xex_disc_identity(unsigned int *title_id, unsigned int *media_id, unsig
 static void port_xex_load_once(void)
 {
     while (__atomic_test_and_set(&port_xex_busy, __ATOMIC_ACQUIRE))
-        __builtin_ia32_pause();
+        port_cpu_relax();
     if (port_xex_loaded) {
         __atomic_clear(&port_xex_busy, __ATOMIC_RELEASE);
         return;
@@ -861,7 +862,7 @@ static void aes128_tables_once(void)
         return;
     }
     while (__atomic_load_n(&state, __ATOMIC_ACQUIRE) != 2)
-        __builtin_ia32_pause();
+        port_cpu_relax();
 }
 
 static u8 aes_xtime(u8 a) { return (u8)((a << 1) ^ ((a & 0x80) ? 0x1b : 0)); }

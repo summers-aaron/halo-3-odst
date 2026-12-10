@@ -65,7 +65,11 @@ def main():
     with tempfile.TemporaryDirectory() as tmp:
         src, png = Path(tmp)/'sheet.svg', Path(tmp)/'sheet.png'
         src.write_text(sheet)
-        subprocess.run(['rsvg-convert', '-w', str(width * 3), '-o', str(png), str(src)], check=True)
+        import shutil
+        if shutil.which('rsvg-convert'):
+            subprocess.run(['rsvg-convert', '-w', str(width * 3), '-o', str(png), str(src)], check=True)
+        else:
+            subprocess.run(['inkscape', str(src), f'--export-width={width * 3}', f'--export-filename={png}'], check=True)
         master = Image.open(png).convert('RGBA')
     header = struct.pack('<HH', len(labels), len(HEIGHTS)) + bytes(HEIGHTS)
     header += b''.join(struct.pack('12s', label.encode('ascii')) for label in labels)

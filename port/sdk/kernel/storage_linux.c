@@ -16,6 +16,11 @@
 #include <sys/statvfs.h>
 #include <unistd.h>
 
+#ifdef __ANDROID__
+#include "../runtime/platform_android.h"
+#include <sys/syscall.h>
+#endif
+
 #define PORT_ERROR_SUCCESS 0ul
 #define PORT_ERROR_ACCESS_DENIED 5ul
 #define PORT_ERROR_GEN_FAILURE 31ul
@@ -33,6 +38,11 @@ static unsigned long port_win32_from_errno(int err)
 
 int port_host_executable_directory(char *path, unsigned long size)
 {
+#ifdef __ANDROID__
+    const char *directory = port_android_content_directory();
+    int n = directory ? snprintf(path, size, "%s", directory) : -1;
+    return n > 0 && (unsigned long)n < size;
+#else
     if (size < 2)
         return 0;
     ssize_t n = readlink("/proc/self/exe", path, size - 1);
@@ -47,10 +57,22 @@ int port_host_executable_directory(char *path, unsigned long size)
     else
         *slash = 0;
     return 1;
+#endif
 }
 
 static int port_host_data_subdirectory(char *path, unsigned long size, const char *suffix)
 {
+#ifdef __ANDROID__
+    const char *directory = port_android_files_directory();
+    int written = -1;
+    if (directory != 0 && directory[0] != 0) {
+        if (strcmp(suffix, "halo3-odst") == 0)
+            written = snprintf(path, size, "%s", directory);
+        else
+            written = snprintf(path, size, "%s/%s", directory, suffix);
+    }
+    return written > 0 && (unsigned long)written < size;
+#else
     const char *xdg = getenv("XDG_DATA_HOME");
     int written = -1;
     if (xdg != 0 && xdg[0] != 0) {
@@ -61,6 +83,7 @@ static int port_host_data_subdirectory(char *path, unsigned long size, const cha
             written = snprintf(path, size, "%s/.local/share/%s", home, suffix);
     }
     return written > 0 && (unsigned long)written < size;
+#endif
 }
 
 int port_host_user_data_directory(char *path, unsigned long size)
@@ -329,7 +352,13 @@ static unsigned long port_host_publish_file(const char *path, const void *data, 
         return port_file_error(errno);
     unsigned long error = write_and_close(fd, data, size);
     if (error == PORT_ERROR_SUCCESS &&
-        (replace ? rename(temporary, path) : renameat2(AT_FDCWD, temporary, AT_FDCWD, path, RENAME_NOREPLACE)) == 0) {
+#ifdef __ANDROID__
+        (replace ? rename(temporary, path)
+                 : (int)syscall(SYS_renameat2, AT_FDCWD, temporary, AT_FDCWD, path, RENAME_NOREPLACE)) == 0
+#else
+        (replace ? rename(temporary, path) : renameat2(AT_FDCWD, temporary, AT_FDCWD, path, RENAME_NOREPLACE)) == 0
+#endif
+    ) {
         port_sync_parent(path);
         return PORT_ERROR_SUCCESS;
     }

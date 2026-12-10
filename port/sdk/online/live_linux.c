@@ -227,6 +227,7 @@ void live_host_tcp_close(live_host_socket sock)
         g_lh.close((int)sock);
 }
 
+#ifndef __ANDROID__ // Android supplies live_host_tls_* in live_android.c.
 // Public OpenSSL 1.1/3 ABI. The release build needs neither OpenSSL headers nor link libraries.
 typedef struct ssl_st SSL;
 typedef struct ssl_ctx_st SSL_CTX;
@@ -449,6 +450,7 @@ void live_host_tls_close(live_host_tls *tls)
     g_ssl.SSL_free(tls->ssl);
     lan_host_pages_free(tls, sizeof(*tls));
 }
+#endif
 
 static pthread_cond_t g_live_condition;
 static pthread_once_t g_live_condition_once = PTHREAD_ONCE_INIT;

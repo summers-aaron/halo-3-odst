@@ -9,6 +9,7 @@ char *getenv(const char *name);
 #endif
 
 #include "xam_profile.h"
+#include "../runtime/port_cpu.h"
 #include "../kernel/storage.h"
 #include "../kernel/storage_host.h"
 #include "../online/live.h"
@@ -70,7 +71,7 @@ static struct {
 static void profiles_lock(void)
 {
     while (__atomic_test_and_set(&g_profiles.busy, __ATOMIC_ACQUIRE))
-        __builtin_ia32_pause();
+        port_cpu_relax();
 }
 static void profiles_unlock(void) { __atomic_clear(&g_profiles.busy, __ATOMIC_RELEASE); }
 
@@ -585,7 +586,7 @@ static void profiles_enter(void)
             __atomic_store_n(&g_profiles.ready, 2, __ATOMIC_RELEASE);
         }
         while (__atomic_load_n(&g_profiles.ready, __ATOMIC_ACQUIRE) != 2)
-            __builtin_ia32_pause();
+            port_cpu_relax();
     }
     profiles_lock();
 }
@@ -890,7 +891,7 @@ unsigned long port_profile_create(const char *gamertag, unsigned long *index)
     record.xuid = gamertag_xuid(gamertag);
     // Serialize local creates, keeping disk I/O outside the sign-in state lock.
     while (__atomic_test_and_set(&g_profiles.creating, __ATOMIC_ACQUIRE))
-        __builtin_ia32_pause();
+        port_cpu_relax();
     profiles_enter();
     unsigned long result = create_error_locked(gamertag, record.xuid);
     profiles_leave();

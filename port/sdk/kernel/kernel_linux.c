@@ -33,6 +33,9 @@
 #include <sys/sysinfo.h>
 #include <time.h>
 #include <unistd.h>
+#ifdef __ANDROID__
+#include <android/sharedmem.h>
+#endif
 
 typedef unsigned int port_dword;
 typedef unsigned long port_size;
@@ -98,7 +101,7 @@ static int port_fail_errno(void)
 // ---------------------------------------------------------------------------------------------------------------
 // Critical sections (the Xbox's Rtl names): a recursive pthread mutex inside the game's 28-byte structure.
 
-#if defined(__x86_64__)
+#if defined(__x86_64__) || defined(__aarch64__)
 #include <linux/futex.h>
 typedef struct port_cs64 {
     unsigned int state;      // 0 = unlocked, 1 = locked (no waiters), 2 = locked (waiters)
@@ -228,7 +231,7 @@ void *PORT_MS_ABI TlsGetValue(port_dword index)
 int PORT_MS_ABI TlsSetValue(port_dword index, void *value) { return pthread_setspecific((pthread_key_t)index, value) == 0; }
 
 // SLIST_HEADER: { SLIST_ENTRY Next; WORD Depth; WORD Sequence; }; SLIST_ENTRY: { SLIST_ENTRY *Next; }.
-#if defined(__x86_64__)
+#if defined(__x86_64__) || defined(__aarch64__)
 // A game head occupies eight bytes, including when two heads are adjacent.
 // Serialize the head and its links so a popped node can be recycled immediately.
 static pthread_mutex_t port_slist_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -338,7 +341,7 @@ static port_physical port_physical_blocks[PORT_PHYSICAL_CAPACITY];
 static pthread_mutex_t port_physical_lock = PTHREAD_MUTEX_INITIALIZER;
 
 void *PORT_MS_ABI GetProcessHeap(void) { return (void *)0x1000; }
-#if defined(__x86_64__)
+#if defined(__x86_64__) || defined(__aarch64__)
 static void *port_mmap_guest(port_size size, port_size align, int prot, int flags, unsigned int guest);
 static void port_unmap_guest(void *address, port_size size);
 
@@ -539,7 +542,11 @@ static void port_unmap_guest(void *address, port_size size)
 
 static port_size port_page_mask(void)
 {
+#if defined(__ANDROID__) || defined(__APPLE__)
+    return (port_size)getpagesize() - 1;
+#else
     return 4095;
+#endif
 }
 
 void *PORT_MS_ABI XPhysicalAlloc(port_size size, port_size address, port_size alignment, port_dword protect)
@@ -549,8 +556,13 @@ void *PORT_MS_ABI XPhysicalAlloc(port_size size, port_size address, port_size al
     if (address != ~(port_size)0 && (port_dword)address != ~0u) {
         void *where = (void *)(PORT_XBOX_PHYSICAL_WINDOW + (port_dword)address);
         void *readonly_where = (void *)(PORT_XBOX_CACHED_READONLY_WINDOW + (port_dword)address);
+#ifdef __ANDROID__
+        int pages = ASharedMemory_create("xbox physical memory", size);
+        if (pages < 0) {
+#else
         int pages = memfd_create("xbox physical memory", MFD_CLOEXEC);
         if (pages < 0 || ftruncate(pages, (off_t)size) != 0) {
+#endif
             port_write_error("port: cannot create Xbox physical memory\n");
             port_exit(7);
         }
@@ -576,7 +588,7 @@ void *PORT_MS_ABI XPhysicalAlloc(port_size size, port_size address, port_size al
         return memory;
     }
     port_size align = alignment > page_mask ? alignment : page_mask + 1;
-#if defined(__x86_64__)
+#if defined(__x86_64__) || defined(__aarch64__)
     unsigned char *aligned = (unsigned char *)port_mmap_guest(size, align, PROT_READ | PROT_WRITE,
         MAP_PRIVATE | MAP_ANONYMOUS, 0);
     if (aligned == MAP_FAILED)
@@ -672,7 +684,7 @@ void *PORT_MS_ABI VirtualAlloc(void *address, port_size size, port_dword type, p
     if (where != 0)
         length = (((port_size)address + size + page_mask) & ~page_mask) - (port_size)where;
     int map_prot = (type & PORT_MEM_COMMIT) != 0 ? prot : PROT_NONE;
-#if defined(__x86_64__)
+#if defined(__x86_64__) || defined(__aarch64__)
     void *memory = port_mmap_guest(length, 0x10000ul, map_prot, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE,
         where ? port_tag_encode(where) : 0);
     where = 0; // the guest range, when requested, was checked by port_guest_map
@@ -1285,7 +1297,14 @@ static void port_futex_wake(volatile int *word)
 static void port_suspend_handler(int signal_number, siginfo_t *info, void *context)
 {
     (void)signal_number; (void)context;
+#ifdef __ANDROID__
+    (void)info;
+    port_object *thread = port_current_thread;
+    if (!thread)
+        return;
+#else
     port_object *thread = (port_object *)info->si_value.sival_ptr;
+#endif
     int saved_errno = errno;
     __atomic_add_fetch(&thread->parked, 1, __ATOMIC_RELEASE); // counts handler entries: the suspender waits for a new one
     port_futex_wake(&thread->parked);
@@ -1331,9 +1350,13 @@ port_dword PORT_MS_ABI SuspendThread(void *handle)
     // Signalled under the lock: a thread that has not exited by now cannot exit before the signal is queued
     // (exiting takes the lock), so its pthread_t is still valid.
     const int entries = __atomic_load_n(&thread->parked, __ATOMIC_ACQUIRE);
+#ifdef __ANDROID__
+    int failed = pthread_kill(thread->thread, PORT_SIGNAL_SUSPEND);
+#else
     union sigval value;
     value.sival_ptr = thread;
     int failed = pthread_sigqueue(thread->thread, PORT_SIGNAL_SUSPEND, value);
+#endif
     port_unlock();
     if (failed) {
         port_lock();

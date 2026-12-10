@@ -1,6 +1,7 @@
 // port/sdk/kernel (Linux host): time. The performance counter runs at the Xbox 360's time-base rate, 50 MHz, so
 // the counter, its frequency and __mftb agree with each other and with the console.
 #include <errno.h>
+#include "../runtime/port_cpu.h"
 #include <sys/prctl.h>
 #include <time.h>
 
@@ -116,7 +117,7 @@ void PORT_MS_ABI port_sleep_until_counter(long long counter)
         now = port_time_base();
     }
     while (now < deadline) {
-        __builtin_ia32_pause();
+        port_cpu_relax();
         now = port_time_base();
     }
 }

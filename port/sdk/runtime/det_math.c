@@ -237,7 +237,11 @@ double port_det_sqrt(double x)
     if (mag > UINT64_C(0x7ff0000000000000) || (bits > UINT64_C(0x8000000000000000)))
         return det_qnan();
     double r;
+#if defined(__aarch64__)
+    __asm__("fsqrt %d0, %d1" : "=w"(r) : "w"(x));
+#else
     __asm__("sqrtsd %1, %0" : "=x"(r) : "x"(x));
+#endif
     return r;
 }
 
@@ -248,7 +252,11 @@ float port_det_sqrtf(float x)
     if (mag > 0x7f800000u || bits > 0x80000000u)
         return u32_to_f32(0x7fc00000u);
     float r;
+#if defined(__aarch64__)
+    __asm__("fsqrt %s0, %s1" : "=w"(r) : "w"(x));
+#else
     __asm__("sqrtss %1, %0" : "=x"(r) : "x"(x));
+#endif
     return r;
 }
 

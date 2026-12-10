@@ -14,7 +14,7 @@
 
 extern int snprintf(char *, size_t, const char *, ...);
 
-#ifdef __x86_64__
+#if defined(__x86_64__) || defined(__aarch64__)
 typedef __builtin_ms_va_list port_ms_va_list;
 #else
 typedef va_list port_ms_va_list;
@@ -338,7 +338,7 @@ static size_t port_ms_vformat(void *buffer, size_t capacity, const void *format,
 
 // ---- entry points ----
 
-int PORT_MS_ABI port_ms_vsprintf(char *destination, const char *format, port_ms_va_list arguments) __asm__("vsprintf");
+int PORT_MS_ABI port_ms_vsprintf(char *destination, const char *format, port_ms_va_list arguments) __asm__(PORT_ASM_NAME("vsprintf"));
 int PORT_MS_ABI port_ms_vsprintf(char *destination, const char *format, port_ms_va_list arguments)
 {
     size_t length = port_ms_vformat(destination, 0x7fffffff, format, 0, arguments);
@@ -367,7 +367,7 @@ int PORT_MS_ABI RtlVsnprintf(char *destination, size_t count, const char *format
 int PORT_MS_ABI _snprintf(char *destination, size_t count, const char *format, ...)
 {
     port_ms_va_list arguments;
-#ifdef __x86_64__
+#if defined(__x86_64__) || defined(__aarch64__)
     __builtin_ms_va_start(arguments, format);
     int result = _vsnprintf(destination, count, format, arguments);
     __builtin_ms_va_end(arguments);
