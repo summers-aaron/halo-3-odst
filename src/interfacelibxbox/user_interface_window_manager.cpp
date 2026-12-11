@@ -2250,17 +2250,32 @@ static bool pda_focus_selected_beacon(s_pda_player_state &player)
     return pda_focus_camera_on(player, global_scenario->cutscene_flags[player.selected_beacon].position);
 }
 
-// ODST Y-button focus cycle on NAV: Player -> Custom Waypoint (if set) -> Selected Beacon (if any).
+// ODST Y-button focus cycle on NAV: Player -> Custom Waypoint (if set) -> Active Beacons (if any).
 static bool pda_cycle_camera_focus(s_pda_player_state &player, long user)
 {
-    real_point3d targets[3];
+    real_point3d targets[10];
+    long target_beacons[10];
     long count = 0;
-    if (const object_datum *unit = pda_get_unit(user))
-        targets[count++] = unit->position;
-    if (player.waypoint_set)
-        targets[count++] = player.waypoint;
-    if (global_scenario && (unsigned long)player.selected_beacon < (unsigned long)global_scenario->cutscene_flags.count())
-        targets[count++] = global_scenario->cutscene_flags[player.selected_beacon].position;
+    if (const object_datum *unit = pda_get_unit(user)) {
+        targets[count] = unit->position;
+        target_beacons[count++] = NONE;
+    }
+    if (player.waypoint_set) {
+        targets[count] = player.waypoint;
+        target_beacons[count++] = NONE;
+    }
+    if (const s_pda_marker_group *group = pda_beacon_group()) {
+        for (long i = 0; i < group->count && count < NUMBEROF(targets); ++i) {
+            const s_pda_marker &marker = group->markers[i];
+            if (marker.type != 0 || (unsigned short)marker.index >= global_scenario->cutscene_flags.count())
+                continue;
+            targets[count] = global_scenario->cutscene_flags[marker.index].position;
+            target_beacons[count++] = marker.index;
+        }
+    } else if (global_scenario && (unsigned long)player.selected_beacon < (unsigned long)global_scenario->cutscene_flags.count()) {
+        targets[count] = global_scenario->cutscene_flags[player.selected_beacon].position;
+        target_beacons[count++] = player.selected_beacon;
+    }
     if (count == 0)
         return false;
     // Find whichever target is closest to the current camera center; if already near it, advance to the next target.
@@ -2276,6 +2291,8 @@ static bool pda_cycle_camera_focus(s_pda_player_state &player, long user)
         }
     }
     const long pick = (best_d2 <= 4.0f && count > 1) ? (closest + 1) % count : closest;
+    if (target_beacons[pick] != NONE)
+        player.selected_beacon = target_beacons[pick];
     return pda_focus_camera_on(player, targets[pick]);
 }
 
@@ -2311,11 +2328,12 @@ static bool pda_sample_map(const s_pda_definition &map, long bitmap_index, const
     const bitmap_group *bitmap = TAG_TRY_AND_GET('bitm', bitmap_group, bitmap_index);
     if (!bitmap || bitmap->bitmaps.count == 0)
         return false;
-    // ODST 0x825a22b8 samples the red channel in world-bounds UVs, with Y inverted.
+    // ODST 0x825a22b8 samples world-bounds UVs with Y inverted and clamp=true; callers
+    // (0x825a1764, 0x825a2538, 0x825a2c5c, 0x825a347c) read offset +0 (color.alpha) from A8 maps.
     const real_point2d uv = { (position.x - map.minimum.x) / width, 1.0f - (position.y - map.minimum.y) / height };
     real_argb_color color;
-    bitmap_group_2d_get_real_pixel(&color, bitmap_index, 0, &uv, 0, 0, false);
-    value = color.red;
+    bitmap_group_2d_get_real_pixel(&color, bitmap_index, 0, &uv, 0, 0, true);
+    value = color.alpha;
     return true;
 }
 
@@ -3528,7 +3546,14 @@ static bool pda_handle_event(const s_event_record &event, c_gui_screen_widget *s
         if (!(mask & (dpad ? 16 : 32)))
             return true;
         if (panel == 0 && event.type >= 1 && event.type <= 4) {
-            if (dpad) {
+#if defined(HALO3_64BIT)
+            // On KBM, WASD and arrow keys both emit D-pad and drive free-panning in pda_update_camera;
+            // don't hijack them to snap/cycle beacons (use Y to cycle focus on KBM, D-pad on gamepad).
+            const bool kbm_pan = dpad && event.controller == _controller0 && port_input_last_source_is_kbm();
+#else
+            const bool kbm_pan = false;
+#endif
+            if (dpad && !kbm_pan) {
                 const long previous = p->selected_beacon;
                 pda_next_beacon(*p, event.type == 1 || event.type == 2);
                 const bool moved = pda_focus_selected_beacon(*p);
